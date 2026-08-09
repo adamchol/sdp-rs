@@ -86,6 +86,7 @@
 #![warn(missing_debug_implementations)]
 
 mod attr;
+mod base64;
 mod bytestr;
 mod encode;
 mod error;
@@ -96,9 +97,10 @@ mod session;
 mod types;
 
 pub use attr::{
-    Attribute, Attributes, AttributesMut, Candidate, CandidateKind, CandidateTransport, Direction,
-    Extmap, Fingerprint, FingerprintAlg, Fmtp, Group, GroupSemantics, IceOptions, Rtcp, RtcpAddr,
-    RtcpFb, RtcpFbKind, RtcpFbParam, RtcpFbPt, Rtpmap, Setup, Ssrc,
+    Attribute, Attributes, AttributesMut, Candidate, CandidateKind, CandidateTransport, Crypto,
+    CryptoSuite, Direction, Extmap, Fingerprint, FingerprintAlg, Fmtp, Group, GroupSemantics,
+    IceOptions, KeyInfo, Rtcp, RtcpAddr, RtcpFb, RtcpFbKind, RtcpFbParam, RtcpFbPt, Rtpmap, Setup,
+    Ssrc,
 };
 pub use bytestr::ByteStr;
 pub use encode::Encode;

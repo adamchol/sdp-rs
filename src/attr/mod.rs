@@ -9,12 +9,14 @@
 //! parameters): a damaged `a=rtpmap:` never affects parsing the session, it
 //! just surfaces as an `Err` from [`Attributes::rtpmaps`].
 
+mod crypto;
 mod dtls;
 mod extmap;
 mod group;
 mod ice;
 mod rtcp;
 
+pub use crypto::{Crypto, CryptoSuite, KeyInfo};
 pub use dtls::{Fingerprint, FingerprintAlg, Setup};
 pub use extmap::Extmap;
 pub use group::{Group, GroupSemantics};
@@ -585,6 +587,17 @@ impl<'a> Attributes<'a> {
     pub fn extmaps(self) -> impl Iterator<Item = Result<Extmap, LineError>> {
         self.all("extmap")
             .map(|a| Extmap::parse(required_value(a)?))
+    }
+
+    /// Every `a=crypto:` value (RFC 4568, media-level), parsed on access.
+    pub fn cryptos(self) -> impl Iterator<Item = Result<Crypto, LineError>> {
+        self.all("crypto")
+            .map(|a| Crypto::parse(required_value(a)?))
+    }
+
+    /// The well-formed `a=crypto:` value with this tag, if any.
+    pub fn crypto(self, tag: u32) -> Option<Crypto> {
+        self.cryptos().flatten().find(|c| c.tag == tag)
     }
 }
 
