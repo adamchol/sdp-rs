@@ -3,12 +3,13 @@
 //! parses re-encodes byte-exactly.
 
 use bytes::Bytes;
+use proptest::prelude::*;
 use sdp_rs::negotiate::{AnswerAddr, Capabilities, MediaCaps, PayloadSpec, answer};
 use sdp_rs::{
-    Attribute, Bandwidth, BandwidthType, Connection, Encode, MediaDesc, MediaKind, Origin, Session,
-    TransportProto,
+    Attribute, Bandwidth, BandwidthType, Candidate, CandidateKind, CandidateTransport, Connection,
+    Direction, Encode, Extmap, Group, GroupSemantics, MediaDesc, MediaKind, Origin, RtcpFb,
+    RtcpFbKind, RtcpFbParam, RtcpFbPt, Session, TransportProto,
 };
-use proptest::prelude::*;
 
 fn token() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9][a-zA-Z0-9._-]{0,8}"
@@ -217,5 +218,138 @@ x=custom line\r\n"
             raw.as_slice(),
             "parsed session must re-encode byte-exactly"
         );
+    }
+}
+
+// ---- typed attribute values: encode → parse identity ----
+
+fn candidate() -> impl Strategy<Value = Candidate> {
+    (
+        "[a-zA-Z0-9+/]{1,32}",
+        1u16..=256,
+        prop_oneof![
+            Just(CandidateTransport::Udp),
+            Just(CandidateTransport::Tcp),
+            "[a-z][a-z0-9-]{0,6}".prop_map(CandidateTransport::from_token),
+        ],
+        any::<u32>(),
+        "[a-z0-9.:-]{1,16}",
+        any::<u16>(),
+        prop_oneof![
+            Just(CandidateKind::Host),
+            Just(CandidateKind::Srflx),
+            Just(CandidateKind::Prflx),
+            Just(CandidateKind::Relay),
+        ],
+        proptest::option::of(("[a-z0-9.:]{1,12}", any::<u16>())),
+        // "x-" prefix keeps generated names clear of "raddr"/"rport"
+        proptest::collection::vec(("x-[a-z0-9]{1,6}", "[!-~]{1,8}"), 0..3),
+    )
+        .prop_map(
+            |(foundation, component, transport, priority, address, port, kind, related, exts)| {
+                let mut c = Candidate::new(
+                    foundation, component, transport, priority, address, port, kind,
+                );
+                if let Some((raddr, rport)) = related {
+                    c = c.with_related(raddr, rport);
+                }
+                for (n, v) in exts {
+                    c = c.with_extension(n, v);
+                }
+                c
+            },
+        )
+}
+
+fn rtcp_fb() -> impl Strategy<Value = RtcpFb> {
+    (
+        prop_oneof![Just(RtcpFbPt::All), any::<u8>().prop_map(RtcpFbPt::from)],
+        prop_oneof![
+            Just(RtcpFbKind::Ack),
+            Just(RtcpFbKind::Nack),
+            Just(RtcpFbKind::Ccm),
+            any::<u32>().prop_map(RtcpFbKind::TrrInt),
+            // "x-" prefix keeps generated ids clear of the known tokens
+            "x-[a-z0-9]{1,8}".prop_map(|t| RtcpFbKind::Other(t.into())),
+        ],
+        proptest::option::of(prop_oneof![
+            Just(RtcpFbParam::Pli),
+            Just(RtcpFbParam::Fir),
+            Just(RtcpFbParam::App),
+            "x-[a-z0-9]{1,6}".prop_map(|t| RtcpFbParam::Other(t.into())),
+        ]),
+    )
+        .prop_map(|(payload, kind, param)| {
+            let trr = matches!(kind, RtcpFbKind::TrrInt(_));
+            let mut fb = RtcpFb::new(payload, kind);
+            if let Some(p) = param
+                && !trr
+            {
+                fb = fb.with_param(p);
+            }
+            fb
+        })
+}
+
+fn group() -> impl Strategy<Value = Group> {
+    (
+        prop_oneof![
+            Just(GroupSemantics::Bundle),
+            Just(GroupSemantics::Ls),
+            Just(GroupSemantics::Fid),
+            "[A-Z][A-Z-]{0,8}".prop_map(GroupSemantics::from_token),
+        ],
+        proptest::collection::vec("[a-zA-Z0-9]{1,8}", 0..4),
+    )
+        .prop_map(|(semantics, mids)| Group::new(semantics, mids))
+}
+
+fn extmap() -> impl Strategy<Value = Extmap> {
+    (
+        1u16..=4351,
+        proptest::option::of(prop_oneof![
+            Just(Direction::SendRecv),
+            Just(Direction::SendOnly),
+            Just(Direction::RecvOnly),
+            Just(Direction::Inactive),
+        ]),
+        "urn:[a-z0-9:-]{1,20}",
+        proptest::option::of("[!-~]{1,12}( [!-~]{1,12}){0,2}"),
+    )
+        .prop_map(|(id, direction, uri, attrs)| {
+            let mut e = Extmap::new(id, uri);
+            if let Some(d) = direction {
+                e = e.with_direction(d);
+            }
+            if let Some(a) = attrs {
+                e = e.with_attributes(a);
+            }
+            e
+        })
+}
+
+proptest! {
+    #[test]
+    fn candidate_encode_parse_identity(c in candidate()) {
+        let parsed: Candidate = c.to_string().parse().expect("encoded candidate must parse");
+        prop_assert_eq!(parsed, c);
+    }
+
+    #[test]
+    fn rtcp_fb_encode_parse_identity(fb in rtcp_fb()) {
+        let parsed: RtcpFb = fb.to_string().parse().expect("encoded rtcp-fb must parse");
+        prop_assert_eq!(parsed, fb);
+    }
+
+    #[test]
+    fn group_encode_parse_identity(g in group()) {
+        let parsed: Group = g.to_string().parse().expect("encoded group must parse");
+        prop_assert_eq!(parsed, g);
+    }
+
+    #[test]
+    fn extmap_encode_parse_identity(e in extmap()) {
+        let parsed: Extmap = e.to_string().parse().expect("encoded extmap must parse");
+        prop_assert_eq!(parsed, e);
     }
 }

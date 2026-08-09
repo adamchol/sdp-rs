@@ -1,10 +1,25 @@
 //! Attributes (`a=` lines): the raw [`Attribute`] value, the
-//! [`Attributes`]/[`AttributesMut`] views, and the typed attribute values
-//! [`Rtpmap`], [`Fmtp`], [`Direction`] and [`Ssrc`].
+//! [`Attributes`]/[`AttributesMut`] views, and the typed attribute values —
+//! [`Rtpmap`], [`Fmtp`], [`Direction`], [`Ssrc`], plus the ICE
+//! ([`Candidate`], [`IceOptions`]), DTLS ([`Fingerprint`], [`Setup`]),
+//! grouping ([`Group`]) and RTCP ([`Rtcp`], [`RtcpFb`], [`Extmap`])
+//! families in their submodules.
 //!
 //! Attributes are stored raw and parsed *on access* (like sip-rs's typed
 //! parameters): a damaged `a=rtpmap:` never affects parsing the session, it
 //! just surfaces as an `Err` from [`Attributes::rtpmaps`].
+
+mod dtls;
+mod extmap;
+mod group;
+mod ice;
+mod rtcp;
+
+pub use dtls::{Fingerprint, FingerprintAlg, Setup};
+pub use extmap::Extmap;
+pub use group::{Group, GroupSemantics};
+pub use ice::{Candidate, CandidateKind, CandidateTransport, IceOptions};
+pub use rtcp::{Rtcp, RtcpAddr, RtcpFb, RtcpFbKind, RtcpFbParam, RtcpFbPt};
 
 use crate::ByteStr;
 use crate::encode::{Encode, impl_display_via_encode, put_u64};
@@ -482,9 +497,94 @@ impl<'a> Attributes<'a> {
         self.all("ssrc").map(|a| Ssrc::parse(required_value(a)?))
     }
 
-    /// Every `a=candidate:` value, raw (typed ICE parsing is out of scope).
-    pub fn candidates(self) -> impl Iterator<Item = &'a str> {
-        self.all("candidate").filter_map(|a| a.value.as_deref())
+    /// Every `a=candidate:` value (RFC 8839, media-level), parsed on access.
+    pub fn candidates(self) -> impl Iterator<Item = Result<Candidate, LineError>> {
+        self.all("candidate")
+            .map(|a| Candidate::parse(required_value(a)?))
+    }
+
+    /// The `a=ice-ufrag:` value (RFC 8839, session or media level).
+    pub fn ice_ufrag(self) -> Option<&'a str> {
+        self.value_of("ice-ufrag")
+    }
+
+    /// The `a=ice-pwd:` value (RFC 8839, session or media level).
+    pub fn ice_pwd(self) -> Option<&'a str> {
+        self.value_of("ice-pwd")
+    }
+
+    /// The `a=ice-options:` value (RFC 8839, session or media level),
+    /// parsed on access.
+    pub fn ice_options(self) -> Option<Result<IceOptions, LineError>> {
+        self.get("ice-options")
+            .map(|a| IceOptions::parse(required_value(a)?))
+    }
+
+    /// Every `a=fingerprint:` value (RFC 8122, session or media level),
+    /// parsed on access.
+    pub fn fingerprints(self) -> impl Iterator<Item = Result<Fingerprint, LineError>> {
+        self.all("fingerprint")
+            .map(|a| Fingerprint::parse(required_value(a)?))
+    }
+
+    /// The first well-formed `a=fingerprint:` value.
+    pub fn fingerprint(self) -> Option<Fingerprint> {
+        self.fingerprints().flatten().next()
+    }
+
+    /// The `a=setup:` value (RFC 4145, session or media level), parsed on
+    /// access.
+    pub fn setup(self) -> Option<Result<Setup, LineError>> {
+        self.get("setup").map(|a| Setup::parse(required_value(a)?))
+    }
+
+    /// Every `a=group:` value (RFC 5888, session-level), parsed on access.
+    pub fn groups(self) -> impl Iterator<Item = Result<Group, LineError>> {
+        self.all("group").map(|a| Group::parse(required_value(a)?))
+    }
+
+    /// The first well-formed `BUNDLE` group (RFC 9143, session-level).
+    pub fn bundle(self) -> Option<Group> {
+        self.groups()
+            .flatten()
+            .find(|g| g.semantics == GroupSemantics::Bundle)
+    }
+
+    /// The `a=rtcp:` value (RFC 3605, media-level), parsed on access.
+    pub fn rtcp(self) -> Option<Result<Rtcp, LineError>> {
+        self.get("rtcp").map(|a| Rtcp::parse(required_value(a)?))
+    }
+
+    /// Whether the `a=rtcp-mux` flag (RFC 5761, media-level) is present.
+    pub fn rtcp_mux(self) -> bool {
+        self.has_flag("rtcp-mux")
+    }
+
+    /// Whether the `a=rtcp-mux-only` flag (RFC 8858, media-level) is
+    /// present.
+    pub fn rtcp_mux_only(self) -> bool {
+        self.has_flag("rtcp-mux-only")
+    }
+
+    /// Every `a=rtcp-fb:` value (RFC 4585, media-level), parsed on access.
+    pub fn rtcp_fbs(self) -> impl Iterator<Item = Result<RtcpFb, LineError>> {
+        self.all("rtcp-fb")
+            .map(|a| RtcpFb::parse(required_value(a)?))
+    }
+
+    /// The well-formed `a=rtcp-fb:` values applying to a payload type,
+    /// directly or via the `*` wildcard.
+    pub fn rtcp_fb(self, payload: u8) -> impl Iterator<Item = RtcpFb> {
+        self.rtcp_fbs()
+            .flatten()
+            .filter(move |fb| fb.payload.applies_to(payload))
+    }
+
+    /// Every `a=extmap:` value (RFC 8285, session or media level), parsed
+    /// on access.
+    pub fn extmaps(self) -> impl Iterator<Item = Result<Extmap, LineError>> {
+        self.all("extmap")
+            .map(|a| Extmap::parse(required_value(a)?))
     }
 }
 

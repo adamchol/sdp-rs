@@ -4,7 +4,8 @@
 
 use bytes::Bytes;
 use sdp_rs::{
-    AddrType, BandwidthType, Direction, Encode, MediaKind, ParseErrorKind, Session, TransportProto,
+    AddrType, BandwidthType, CandidateKind, Direction, Encode, FingerprintAlg, MediaKind,
+    ParseErrorKind, RtcpFbKind, RtcpFbParam, Session, Setup, TransportProto,
 };
 
 fn round_trip(raw: &'static [u8]) -> Session {
@@ -95,6 +96,7 @@ a=candidate:2999745851 1 udp 2122260223 192.168.1.7 54400 typ host generation 0\
 a=candidate:1038537191 1 udp 1677729535 203.0.113.55 54400 typ srflx raddr 192.168.1.7 rport 54400 generation 0\r\n\
 a=ice-ufrag:4ZcD\r\n\
 a=ice-pwd:2/1muCWoOi3uLifh0NuRHlB3\r\n\
+a=ice-options:trickle\r\n\
 a=fingerprint:sha-256 D2:FA:0E:C3:22:59:5E:14:95:69:92:3D:13:B4:84:24:2C:C2:A2:C0:3E:FD:34:8E:5E:EA:6F:AF:52:CE:E6:0F\r\n\
 a=setup:actpass\r\n\
 a=mid:audio0\r\n\
@@ -104,6 +106,9 @@ a=fmtp:111 minptime=10;useinbandfec=1\r\n\
 a=rtpmap:0 PCMU/8000\r\n\
 a=rtpmap:8 PCMA/8000\r\n\
 a=ptime:20\r\n\
+a=rtcp-mux\r\n\
+a=rtcp-fb:111 nack pli\r\n\
+a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\n\
 a=ssrc:3735928559 cname:jSbQMSDVRGiHXbhF\r\n\
 a=ssrc:3735928559 msid:stream track\r\n";
 
@@ -122,12 +127,36 @@ a=ssrc:3735928559 msid:stream track\r\n";
     );
     assert_eq!(attrs.mid(), Some("audio0"));
     assert_eq!(attrs.ptime(), Some(20));
-    assert_eq!(attrs.candidates().count(), 2);
+    let candidates: Vec<_> = attrs.candidates().collect::<Result<_, _>>().unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].kind, CandidateKind::Host);
+    assert_eq!(candidates[0].extension("generation").unwrap(), "0");
+    assert_eq!(candidates[1].kind, CandidateKind::Srflx);
+    assert_eq!(candidates[1].raddr.as_deref(), Some("192.168.1.7"));
+    assert_eq!(candidates[1].rport, Some(54400));
     let ssrcs: Vec<_> = attrs.ssrcs().collect::<Result<_, _>>().unwrap();
     assert_eq!(ssrcs.len(), 2);
     assert_eq!(ssrcs[0].id, 3735928559);
-    assert_eq!(attrs.value_of("ice-ufrag"), Some("4ZcD"));
-    assert_eq!(sdp.attributes().value_of("group"), Some("BUNDLE audio0"));
+    assert_eq!(attrs.ice_ufrag(), Some("4ZcD"));
+    assert_eq!(attrs.ice_pwd(), Some("2/1muCWoOi3uLifh0NuRHlB3"));
+    let fp = attrs.fingerprint().unwrap();
+    assert_eq!(fp.algorithm, FingerprintAlg::Sha256);
+    assert_eq!(fp.bytes().unwrap().len(), 32);
+    assert_eq!(attrs.setup().unwrap().unwrap(), Setup::Actpass);
+    assert!(attrs.ice_options().unwrap().unwrap().has("trickle"));
+    assert_eq!(attrs.rtcp().unwrap().unwrap().port, 9);
+    assert!(attrs.rtcp_mux());
+    assert!(!attrs.rtcp_mux_only());
+    let fbs: Vec<_> = attrs.rtcp_fb(111).collect();
+    assert_eq!(fbs.len(), 1);
+    assert_eq!(fbs[0].kind, RtcpFbKind::Nack);
+    assert_eq!(fbs[0].param, Some(RtcpFbParam::Pli));
+    assert!(attrs.rtcp_fb(0).next().is_none());
+    let extmap = attrs.extmaps().next().unwrap().unwrap();
+    assert_eq!(extmap.id, 1);
+    assert_eq!(extmap.uri, "urn:ietf:params:rtp-hdrext:ssrc-audio-level");
+    let bundle = sdp.attributes().bundle().unwrap();
+    assert!(bundle.contains_mid("audio0"));
 }
 
 #[test]

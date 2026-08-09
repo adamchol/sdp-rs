@@ -95,7 +95,11 @@ mod scan;
 mod session;
 mod types;
 
-pub use attr::{Attribute, Attributes, AttributesMut, Direction, Fmtp, Rtpmap, Ssrc};
+pub use attr::{
+    Attribute, Attributes, AttributesMut, Candidate, CandidateKind, CandidateTransport, Direction,
+    Extmap, Fingerprint, FingerprintAlg, Fmtp, Group, GroupSemantics, IceOptions, Rtcp, RtcpAddr,
+    RtcpFb, RtcpFbKind, RtcpFbParam, RtcpFbPt, Rtpmap, Setup, Ssrc,
+};
 pub use bytestr::ByteStr;
 pub use encode::Encode;
 pub use error::{LineError, ParseError, ParseErrorKind};
