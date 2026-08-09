@@ -1,0 +1,20 @@
+[package]
+name = "sdp-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Strongly-typed SDP (RFC 8866) types, parsing, serialization and offer/answer (RFC 3264) helpers"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "sdp_rs"
+path = "src/lib.rs"
+
+[features]
+default = []
+
+[dependencies]
+bytes = "1"
+memchr = "2"
+
+[dev-dependencies]
+proptest = "1"
